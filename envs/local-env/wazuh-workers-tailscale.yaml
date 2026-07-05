@@ -1,0 +1,18 @@
+# Copyright (C) 2019, Wazuh Inc.
+#
+# This program is a free software; you can redistribute it
+# and/or modify it under the terms of the GNU General Public
+# License (version 2) as published by the FSF - Free Software
+# Foundation.
+
+# Exposes the wazuh-workers Service (agent event forwarding) directly to
+# the tailnet (L3), replacing manual `kubectl port-forward`.
+
+apiVersion: v1
+kind: Service
+metadata:
+  name: wazuh-workers
+  namespace: wazuh
+  annotations:
+    tailscale.com/expose: "true"
+    tailscale.com/hostname: "wazuh-workers"

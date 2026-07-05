@@ -1,0 +1,30 @@
+# Copyright (C) 2019, Wazuh Inc.
+#
+# This program is a free software; you can redistribute it
+# and/or modify it under the terms of the GNU General Public
+# License (version 2) as published by the FSF - Free Software
+# Foundation.
+
+# Exposes the dashboard to the tailnet via a Tailscale Ingress (L7).
+# The operator terminates TLS with a Let's Encrypt certificate for
+# wazuh-dashboard.<tailnet>.ts.net, so browsers trust it without importing
+# the Wazuh root CA. Backend port 443 makes the proxy speak HTTPS to the
+# dashboard pod (its self-signed cert is not verified on that hop).
+# Prerequisites: Tailscale Kubernetes operator installed, MagicDNS and
+# HTTPS certificates enabled on the tailnet.
+
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: dashboard-ingress
+  namespace: wazuh
+spec:
+  ingressClassName: tailscale
+  defaultBackend:
+    service:
+      name: dashboard
+      port:
+        number: 443
+  tls:
+    - hosts:
+        - wazuh-dashboard
