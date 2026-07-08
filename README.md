@@ -540,6 +540,46 @@ PVC data is preserved. Full procedure:
 
 ---
 
+## TLS certificate renewal
+
+The dashboard's Let's Encrypt certificate
+(`wazuh-dashboard.<tailnet>.ts.net`) is valid for ~90 days, but **renewal
+is automatic** — TLS is terminated by `tailscaled` inside the operator's
+Ingress proxy pod, which re-fetches the certificate from Let's Encrypt
+before it expires. There is no cron job or manual `tailscale cert` step in
+this setup; it stays hands-off as long as the proxy pod in the `tailscale`
+namespace is running and **HTTPS Certificates** remains enabled on the
+tailnet (Step 2d).
+
+To check the current expiry from any machine on the tailnet:
+
+```bash
+echo | openssl s_client -connect wazuh-dashboard.<tailnet>.ts.net:443 2>/dev/null \
+  | openssl x509 -noout -dates
+```
+
+If the certificate ever does expire, auto-renewal has failed — usually an
+unhealthy proxy pod or no outbound path to Let's Encrypt. Inspect and
+bounce the proxy:
+
+```bash
+kubectl get pods -n tailscale
+kubectl logs -n tailscale <ingress-proxy-pod> | grep -i cert
+kubectl delete pod -n tailscale <ingress-proxy-pod>   # recreated with a fresh cert
+```
+
+> The certificate is fetched lazily on the first TLS connection, so right
+> after a proxy pod restart the first request may be slow or fail while
+> the ACME exchange completes — just retry.
+
+Only the dashboard's public-facing certificate is on this 90-day cycle.
+The certificates generated in Step 3 (indexer cluster and the dashboard
+pod's internal HTTPS cert) are signed by your own root CA with multi-year
+validity, and the manager Services are exposed at L3 (no TLS termination
+by Tailscale), so none of them are affected.
+
+---
+
 ## Cleanup
 
 See [cleanup.md](cleanup.md). In short: `kubectl delete -k envs/local-env/`.
