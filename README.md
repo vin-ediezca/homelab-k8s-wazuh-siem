@@ -396,10 +396,6 @@ Also confirm in **Tailscale admin → Machines** that these devices appeared:
 - `wazuh-master`
 - `wazuh-workers`
 
-> The `EXTERNAL-IP` of the LoadBalancer Services stays `<pending>` — that's
-> expected. Neither exposure mechanism populates the LoadBalancer status;
-> access goes through the Tailscale proxy devices above.
-
 ---
 
 ## Step 8 — Access
