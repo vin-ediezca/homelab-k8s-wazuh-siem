@@ -5,3 +5,6 @@ wazuh/certs/indexer_cluster/*.srl
 wazuh/certs/dashboard_http/*.pem
 wazuh/certs/dashboard_http/*.csr
 wazuh/certs/dashboard_http/*.srl
+# Real credentials, created by wazuh/secrets/generate_secrets.sh. Only the
+# *.env.example templates are committed.
+wazuh/secrets/*.env

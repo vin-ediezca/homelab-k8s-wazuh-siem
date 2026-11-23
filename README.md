@@ -99,12 +99,14 @@ reporting, and API over your tailnet.
 wazuh-kubernetes-homelab/
 ├── README.md                                 ← this file
 ├── cleanup.md                                ← teardown steps
+├── .githooks/pre-commit                      ← blocks committed credentials
+├── .github/workflows/secret-guard.yml        ← same check in CI
 ├── wazuh/
 │   ├── kustomization.yml                     ← base resources, secrets, configmaps
 │   ├── certs/
 │   │   ├── indexer_cluster/generate_certs.sh ← indexer cluster certs
 │   │   └── dashboard_http/generate_certs.sh  ← dashboard HTTPS cert
-│   ├── secrets/                              ← credentials (change the defaults!)
+│   ├── secrets/generate_secrets.sh           ← credentials (gitignored *.env)
 │   ├── wazuh_managers/                       ← master/worker STS + Services
 │   └── indexer_stack/                        ← indexer STS, dashboard Deployment
 └── envs/local-env/
@@ -118,8 +120,9 @@ wazuh-kubernetes-homelab/
     └── wazuh-workers-tailscale.yaml          ← annotates svc/wazuh-workers
 ```
 
-> The generated `*.pem` certificates are gitignored — every fresh clone
-> must run the generation scripts in Step 3 before deploying.
+> The generated `*.pem` certificates and `wazuh/secrets/*.env` credentials
+> are gitignored — every fresh clone must run the generation scripts in
+> Steps 3 and 4 before deploying.
 
 ---
 
@@ -141,7 +144,14 @@ wazuh-kubernetes-homelab/
 ```bash
 git clone https://github.com/vin-ediezca/wazuh-kubernetes-homelab.git
 cd wazuh-kubernetes-homelab
+git config core.hooksPath .githooks   # enable the credential guard
 ```
+
+The pre-commit hook in `.githooks/` refuses commits that would publish
+credentials: Secret manifests with inline `data:`, force-added `.env` /
+`.pem` / key files, private keys, and Tailscale keys. CI
+(`.github/workflows/secret-guard.yml`) runs the same check on every push,
+for clones that never enabled it.
 
 ---
 
@@ -259,57 +269,38 @@ roll when certs change.
 
 ---
 
-## Step 4 — Change the default credentials
+## Step 4 — Generate credentials
 
-The Secrets in `wazuh/secrets/` contain base64-encoded passwords — and
-base64 is **encoding, not encryption**: anyone who can read this
-repository can read every password in it. Change them before first
-deploy, and if you publish this repository, either keep the real secret
-files out of git (gitignore them and commit templates instead) or rotate
-every password afterwards. The agent enrollment password in particular
-defaults to the literal string `password`.
-
-Encode a new password:
+Credentials never live in git. This script writes a random value for each
+one into a gitignored `wazuh/secrets/*.env` file, and the
+`secretGenerator` entries in `wazuh/kustomization.yml` turn those files
+into Secrets at deploy time:
 
 ```bash
-echo -n '<NewPassword>' | base64
+wazuh/secrets/generate_secrets.sh
 ```
 
-Paste the output into the `password` (or `authd.pass` / `key`) field of:
+| File (`wazuh/secrets/`) | Holds |
+|---|---|
+| `indexer-cred.env` | indexer `admin` user — also your dashboard browser login |
+| `dashboard-cred.env` | internal `kibanaserver` user (dashboard ↔ indexer) |
+| `wazuh-api-cred.env` | Wazuh API user `wazuh-wui` |
+| `wazuh-authd-pass.env` | agent enrollment password |
+| `wazuh-cluster-key.env` | manager cluster key (master ↔ workers) |
 
-- `wazuh/secrets/wazuh-api-cred-secret.yaml` — Wazuh API user (`wazuh-wui`)
-- `wazuh/secrets/wazuh-authd-pass-secret.yaml` — agent enrollment password
-  (default: `password`)
-- `wazuh/secrets/wazuh-cluster-key-secret.yaml` — manager cluster key
-- `wazuh/secrets/indexer-cred-secret.yaml` — indexer `admin` user (also
-  your dashboard browser login)
-- `wazuh/secrets/dashboard-cred-secret.yaml` — internal `kibanaserver`
-  user (dashboard ↔ indexer)
+The script never overwrites an existing file and prints no secret. To
+choose a value yourself, edit the file: the format is in the matching
+`*.env.example`, and everything after the first `=` is taken literally
+(no quotes).
 
-The **indexer users** (`admin`, `kibanaserver`) are special: their
-passwords are validated against bcrypt hashes in
-`wazuh/indexer_stack/wazuh-indexer/indexer_conf/internal_users.yml`, so
-the hash there must be updated to match the secret. Generate the hash
-inside the indexer image (after first deploy, or with `docker run`):
+> **Never commit the `.env` files.** Base64 in a Secret manifest is
+> encoding, not encryption — an earlier version of this repo published
+> its passwords that way. The `.env` files are gitignored, and the
+> pre-commit hook from Step 1 blocks them if force-added, along with any
+> Kubernetes `Secret` manifest that carries `data:`.
 
-```bash
-kubectl exec -it wazuh-indexer-0 -n wazuh -- /bin/bash
-export JAVA_HOME=/usr/share/wazuh-indexer/jdk
-bash /usr/share/wazuh-indexer/plugins/opensearch-security/tools/hash.sh
-```
-
-Paste the resulting hash into the matching user in `internal_users.yml`,
-then re-apply and restart the consumers:
-
-```bash
-kubectl apply -k envs/local-env/
-kubectl rollout restart deploy/wazuh-dashboard -n wazuh
-kubectl delete pod -n wazuh wazuh-manager-master-0 wazuh-manager-worker-0
-```
-
-Full procedure: [Wazuh Kubernetes configuration docs](https://documentation.wazuh.com/current/deployment-options/deploying-with-kubernetes/kubernetes-conf.html).
-If you skip this step, at least treat the deployment as
-compromised-by-default and keep it tailnet-only.
+`admin` and `kibanaserver` need one more step once the indexer is
+running — see [Step 6b](#6b--load-the-indexer-passwords).
 
 ---
 
@@ -337,9 +328,68 @@ their Services, the dashboard's Tailscale Ingress, and the Tailscale
 exposure annotations on `wazuh` and `wazuh-workers`.
 
 > Applying on top of an already-running Wazuh deployment is safe: the
-> namespace, StorageClass, and plain Secrets are idempotent, and existing
-> PVCs (and therefore indexer data and agent keys) are untouched. Only the
-> regenerated cert Secrets trigger a rolling restart (see Step 3).
+> namespace and StorageClass are idempotent, and existing PVCs (and
+> therefore indexer data and agent keys) are untouched. Generated Secrets
+> (certs and credentials) are named after a hash of their content, so
+> only the ones that changed trigger a rolling restart.
+
+### 6b — Load the indexer passwords
+
+`admin` and `kibanaserver` are checked against bcrypt hashes in the
+indexer's security index, not against the Secrets. The index is seeded
+from `wazuh/indexer_stack/wazuh-indexer/indexer_conf/internal_users.yml`
+only on the very first start, so on a fresh install it holds the hashes
+committed in this repo — and the dashboard and managers can't log in to
+the indexer until you load hashes of *your* passwords from Step 4.
+
+1. Wait for the indexer:
+
+   ```bash
+   kubectl rollout status sts/wazuh-indexer -n wazuh
+   ```
+
+2. Hash both passwords with the indexer's own tool. Each password is read
+   from its `.env` file and sent over stdin, so only the hash is printed:
+
+   ```bash
+   hash_of() {
+     sed -n 's/^password=//p' "wazuh/secrets/$1.env" |
+       kubectl exec -i -n wazuh wazuh-indexer-0 -c wazuh-indexer -- bash -c \
+         'read -r pw; JAVA_HOME=/usr/share/wazuh-indexer/jdk bash /usr/share/wazuh-indexer/plugins/opensearch-security/tools/hash.sh -p "$pw"'
+   }
+   echo "admin:        $(hash_of indexer-cred)"
+   echo "kibanaserver: $(hash_of dashboard-cred)"
+   ```
+
+3. Paste each hash into the `hash:` field of that user in
+   `internal_users.yml`. (The hashes are safe to commit: they're bcrypt
+   of 32 random characters.)
+
+4. Load the file into the security index. This is the step that actually
+   changes the passwords — editing the file alone does nothing:
+
+   ```bash
+   kubectl exec -i -n wazuh wazuh-indexer-0 -c wazuh-indexer -- \
+     bash -c 'cat > /tmp/internal_users.yml' \
+     < wazuh/indexer_stack/wazuh-indexer/indexer_conf/internal_users.yml
+
+   kubectl exec -n wazuh wazuh-indexer-0 -c wazuh-indexer -- bash -c '
+     export JAVA_HOME=/usr/share/wazuh-indexer/jdk
+     C=/usr/share/wazuh-indexer/config/certs
+     bash /usr/share/wazuh-indexer/plugins/opensearch-security/tools/securityadmin.sh \
+       -f /tmp/internal_users.yml -t internalusers \
+       -icl -nhnv -h "$NODE_NAME" -p 9200 \
+       -cacert $C/root-ca.pem -cert $C/admin.pem -key $C/admin-key.pem
+     rm /tmp/internal_users.yml'
+   ```
+
+5. Re-apply so the ConfigMap matches, and restart the dashboard so it
+   reconnects:
+
+   ```bash
+   kubectl apply -k envs/local-env/
+   kubectl rollout restart deploy/wazuh-dashboard -n wazuh
+   ```
 
 ---
 
@@ -403,13 +453,12 @@ Also confirm in **Tailscale admin → Machines** that these devices appeared:
 - **Dashboard**: `https://wazuh-dashboard.<tailnet>.ts.net` — served with
   a publicly-trusted Let's Encrypt certificate, so no browser warning.
   (The very first request after deploying can take up to a minute while
-  the certificate is issued.) Log in with the indexer
-  `admin` user from `wazuh/secrets/indexer-cred-secret.yaml`
-  (base64-decode the `password` value).
-  Note: `dashboard-cred-secret.yaml` is *not* the browser login; it holds
-  the internal `kibanaserver` user.
+  the certificate is issued.) Log in as `admin` with the password in
+  `wazuh/secrets/indexer-cred.env`.
+  Note: `dashboard-cred.env` is *not* the browser login; it holds the
+  internal `kibanaserver` user.
 - **Wazuh API**: `https://wazuh-master.<tailnet>.ts.net:55000`. Credentials
-  (`wazuh-wui` user) are in `wazuh/secrets/wazuh-api-cred-secret.yaml`.
+  (`wazuh-wui` user) are in `wazuh/secrets/wazuh-api-cred.env`.
 
 ---
 
@@ -418,11 +467,10 @@ Also confirm in **Tailscale admin → Machines** that these devices appeared:
 Any machine **on your tailnet** can enroll. Agent enrollment is
 password-protected (`<use_password>yes</use_password>` in
 `wazuh/wazuh_managers/wazuh_conf/master.conf`); the password is in
-`wazuh/secrets/wazuh-authd-pass-secret.yaml`:
+`wazuh/secrets/wazuh-authd-pass.env`:
 
 ```bash
-kubectl get secret wazuh-authd-pass -n wazuh \
-  -o jsonpath='{.data.authd\.pass}' | base64 -d
+sed -n 's/^authd\.pass=//p' wazuh/secrets/wazuh-authd-pass.env
 ```
 
 (or read it from the running master, as the official docs do:
@@ -573,6 +621,34 @@ The certificates generated in Step 3 (indexer cluster and the dashboard
 pod's internal HTTPS cert) are signed by your own root CA with multi-year
 validity, and the manager Services are exposed at L3 (no TLS termination
 by Tailscale), so none of them are affected.
+
+---
+
+## Rotating credentials
+
+1. Delete the `.env` files you want to rotate from `wazuh/secrets/` and
+   re-run `wazuh/secrets/generate_secrets.sh`.
+2. If `indexer-cred` or `dashboard-cred` changed, do
+   [Step 6b](#6b--load-the-indexer-passwords) items 2–4 now. From that
+   moment the old passwords stop working, so go straight on to the apply.
+3. Apply. Every workload that uses a changed Secret restarts with it:
+
+   ```bash
+   kubectl apply -k envs/local-env/
+   kubectl rollout restart deploy/wazuh-dashboard -n wazuh
+   ```
+
+   The master re-applies the `wazuh-wui` API password on startup; the
+   cluster key changes on master and workers together; already-enrolled
+   agents keep working after an enrollment-password change (they use their
+   own keys).
+4. `kubectl apply` doesn't delete the superseded Secrets — they still hold
+   the old values. List them, check, then delete:
+
+   ```bash
+   current=$(kubectl kustomize envs/local-env | kubectl get -f - -o name | grep '^secret/')
+   kubectl get secrets -n wazuh -o name | grep -vxF "$current"
+   ```
 
 ---
 

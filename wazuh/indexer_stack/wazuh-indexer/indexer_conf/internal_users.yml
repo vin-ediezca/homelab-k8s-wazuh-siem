@@ -11,46 +11,16 @@ _meta:
 ## users
 
 admin:
-  hash: "$2y$12$Ds18cuxUBFMJ6o/6ipW6QeWi9vB87OH1kQvpKF5n7tH0L5mN2UlpW"
+  hash: "$2y$12$iYOluoxG6k2vCCvLCLZE1u5xkM8WMAOv/WzXSK8NyErZz1sPOkCs."
   reserved: true
   backend_roles:
   - "admin"
   description: "admin user"
 
 kibanaserver:
-  hash: "$2y$12$Ds18cuxUBFMJ6o/6ipW6QeWi9vB87OH1kQvpKF5n7tH0L5mN2UlpW"
+  hash: "$2y$12$Sv8u0.dVe4kxVO7CLsMdNu02MMLu0NBcKMkPfusLwEliLqcAOcJ.u"
   reserved: true
   description: "kibanaserver user"
 
-kibanaro:
-  hash: "$2a$12$JJSXNfTowz7Uu5ttXfeYpeYE0arACvcwlPBStB1F.MI7f0U9Z4DGC"
-  reserved: false
-  backend_roles:
-  - "kibanauser"
-  - "readall"
-  attributes:
-    attribute1: "value1"
-    attribute2: "value2"
-    attribute3: "value3"
-  description: "kibanaro user"
-
-logstash:
-  hash: "$2a$12$u1ShR4l4uBS3Uv59Pa2y5.1uQuZBrZtmNfqB3iM/.jL0XoV9sghS2"
-  reserved: false
-  backend_roles:
-  - "logstash"
-  description: "logstash user"
-
-readall:
-  hash: "$2a$12$ae4ycwzwvLtZxwZ82RmiEunBbIPiAmGZduBAjKN0TXdwQFtCwARz2"
-  reserved: false
-  backend_roles:
-  - "readall"
-  description: "readall user"
-
-snapshotrestore:
-  hash: "$2y$12$DpwmetHKwgYnorbgdvORCenv4NAK8cPUg8AI6pxLCuWf/ALc0.v7W"
-  reserved: false
-  backend_roles:
-  - "snapshotrestore"
-  description: "snapshotrestore user"
+# The OpenSearch demo users (kibanaro, logstash, readall, snapshotrestore)
+# were removed: their passwords equal their usernames.

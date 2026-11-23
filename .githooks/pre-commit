@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# Blocks commits that would publish credentials:
+#   - Kubernetes Secret manifests that carry data/stringData (base64 is not
+#     encryption; Secrets come from secretGenerator + gitignored files)
+#   - credential files (*.env, *.pem, *.key, ...) added past .gitignore with -f
+#   - private keys and Tailscale keys pasted into any file
+#
+# Enable once per clone:   git config core.hooksPath .githooks
+# Check all tracked files: .githooks/pre-commit --all   (CI runs this)
+# Bypass for one commit:   git commit --no-verify   (only if you're sure)
+
+set -u
+
+mode=staged
+[[ ${1:-} == --all ]] && mode=all
+
+tmp=$(mktemp)
+trap 'rm -f "$tmp"' EXIT
+
+fail=0
+report() {
+  printf 'secret-guard: %s: %s\n' "$1" "$2" >&2
+  fail=1
+}
+
+# Exit 0 if the YAML file holds a `kind: Secret` document with data/stringData.
+secret_with_data() {
+  awk '
+    function flush() { if (kind && data) found = 1; kind = data = 0 }
+    /^---/                                    { flush(); next }
+    /^kind:[[:space:]]*"?Secret"?[[:space:]]*(#.*)?$/ { kind = 1 }
+    /^(data|stringData):/                     { data = 1 }
+    END { flush(); exit !found }
+  ' "$1"
+}
+
+if [[ $mode == all ]]; then
+  list=(git ls-files -z)
+else
+  list=(git diff --cached --name-only --diff-filter=ACMR -z)
+fi
+
+while IFS= read -r -d '' f; do
+  case $f in
+    *.example) ;;  # templates are meant to be committed
+    *.env|*.pem|*.key|*.p12|*.pfx|*.jks|*.keystore)
+      report "$f" "credential file type; these are gitignored on purpose"
+      continue ;;
+  esac
+
+  if [[ $mode == all ]]; then
+    cat -- "$f" > "$tmp" 2>/dev/null || continue
+  else
+    git show ":$f" > "$tmp" 2>/dev/null || continue
+  fi
+
+  if grep -qE -- '-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY-----' "$tmp"; then
+    report "$f" "contains a private key"
+  fi
+  if grep -qE 'tskey-[a-z]+-[A-Za-z0-9]{6,}' "$tmp"; then
+    report "$f" "contains a Tailscale key (tskey-...)"
+  fi
+  case $f in
+    *.yml|*.yaml)
+      if secret_with_data "$tmp"; then
+        report "$f" "Kubernetes Secret with inline data; use secretGenerator with a gitignored file (see wazuh/kustomization.yml)"
+      fi ;;
+  esac
+done < <("${list[@]}")
+
+if (( fail )); then
+  echo "secret-guard: blocked. Keep real values in gitignored files." >&2
+  exit 1
+fi
